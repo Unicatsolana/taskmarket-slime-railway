@@ -575,7 +575,11 @@ def solve(people, peaks):
                     (200, 5), (200, 6), (200, 7),
                     (90, 8), (90, 9), (90, 10), (120, 8), (120, 9),
                     (120, 10), (160, 8), (160, 9), (160, 10),
-                    (200, 8), (200, 9), (200, 10)]:
+                    (200, 8), (200, 9), (200, 10),
+                    # Larger centre counts: K320 layouts shortened
+                    # Seoul from 667.0 to 659.4 km at the same targets.
+                    (240, 8), (240, 9), (240, 10),
+                    (320, 8), (320, 9), (320, 10)]:
         net = Net(people, peaks, K=K, seed=seed)
         greedy_coverage(net, pt)
         augment(net, dt, ct, pt)
