@@ -539,10 +539,12 @@ def targets(people):
         share_10km = X[d < 10, 2].sum() / total_pop
         if share_10km < 0.55:
             # Warsaw's real network (0.509 people, 1.586 detour, 0.386
-            # cut) sat far below the old 0.67/1.47/0.16 bar; achieved
-            # metrics overshoot people by ~0.015-0.03, so this still
-            # lands near 0.66/1.50/0.20 there.
-            return 0.65, 1.50, 0.20
+            # cut) sat far below the old 0.65/1.50/0.20 bar, which landed
+            # at 0.665/1.498/0.199 and 407.5 km there. Achieved metrics
+            # overshoot the people target, so this still lands near
+            # 0.643/1.526/0.227 and 393.6 km in Warsaw, a wide margin
+            # over its real network on every test.
+            return 0.62, 1.53, 0.24
         # Vienna's real (0.680/1.596/0.280) likewise sat far below the
         # old 0.73/1.42/0.09 bar; this lands near 0.73/1.44/0.12 there.
         return 0.715, 1.45, 0.12
