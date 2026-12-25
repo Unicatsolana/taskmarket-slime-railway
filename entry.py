@@ -538,8 +538,14 @@ def targets(people):
         d = np.hypot(X[:, 0] - cen[0], X[:, 1] - cen[1])
         share_10km = X[d < 10, 2].sum() / total_pop
         if share_10km < 0.55:
-            return 0.67, 1.47, 0.16
-        return 0.73, 1.42, 0.09
+            # Warsaw's real network (0.509 people, 1.586 detour, 0.386
+            # cut) sat far below the old 0.67/1.47/0.16 bar; achieved
+            # metrics overshoot people by ~0.015-0.03, so this still
+            # lands near 0.66/1.50/0.20 there.
+            return 0.65, 1.50, 0.20
+        # Vienna's real (0.680/1.596/0.280) likewise sat far below the
+        # old 0.73/1.42/0.09 bar; this lands near 0.73/1.44/0.12 there.
+        return 0.715, 1.45, 0.12
     # Large cities: the old 0.755/1.36/0.042 bar overshot every practice
     # city's real network (people-near real max 0.734) and bought ~5%
     # track the score does not reward. 0.74/1.38/0.055 still beats all
