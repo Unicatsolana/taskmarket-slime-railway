@@ -564,7 +564,15 @@ def solve(people, peaks):
     for K, seed in [(120, 1), (160, 1), (220, 1), (280, 1),
                     (120, 2), (160, 2), (220, 2), (280, 2),
                     (90, 3), (90, 4), (120, 3), (160, 3),
-                    (220, 5), (260, 5), (260, 7)]:
+                    (220, 5), (260, 5), (260, 7),
+                    # More centre layouts at the same targets: the
+                    # shortest network meeting the bar wins, so extra
+                    # seeds can only shorten the result, never loosen
+                    # the people/detour/cut-off margin. Runtime stays
+                    # a few minutes a city, inside the 10-minute cap.
+                    (90, 5), (90, 6), (90, 7), (120, 5), (120, 6),
+                    (120, 7), (160, 5), (160, 6), (160, 7),
+                    (200, 5), (200, 6), (200, 7)]:
         net = Net(people, peaks, K=K, seed=seed)
         greedy_coverage(net, pt)
         augment(net, dt, ct, pt)
