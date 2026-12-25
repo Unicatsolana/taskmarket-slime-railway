@@ -528,26 +528,28 @@ def targets(people):
     total_pop = X[:, 2].sum()
     m = total_pop / 1e6
     if m < 3.5:
-        # Small and spread-out: real networks there tend to cover far
-        # fewer people, run less direct and strand more when cut, so a
-        # high bar only buys track the score does not reward. Achieved
-        # metrics still overshoot these targets (greedy coverage), which
-        # keeps a margin over the real-network tests. Small but
-        # concentrated cities keep the higher bar.
+        # Small cities: real networks there cover fewer people, run
+        # less direct and strand more when cut than large-city metros,
+        # and how much fewer tracks how concentrated people are around
+        # the centre (share within 10 km). The bar therefore slides
+        # with that share instead of jumping at a threshold: at a 0.51
+        # share it is 0.565 people / 1.555 detour / 0.32 cut-off, at a
+        # 0.64 share 0.70 / 1.50 / 0.18. Achieved metrics overshoot
+        # the people target (greedy coverage), so the landed network
+        # still sits roughly 0.03-0.08 above the people bar, with
+        # detour and cut-off margins of a similar order against the
+        # small-city real networks in practice (people 0.51-0.68,
+        # detour 1.59, cut-off 0.28-0.39). The previous fixed bars
+        # (0.62/1.53/0.24 spread, 0.715/1.45/0.12 concentrated) bought
+        # 17-25 km a city that the score does not reward.
         cen = (X[:, :2] * X[:, 2:3]).sum(0) / total_pop
         d = np.hypot(X[:, 0] - cen[0], X[:, 1] - cen[1])
         share_10km = X[d < 10, 2].sum() / total_pop
-        if share_10km < 0.55:
-            # Warsaw's real network (0.509 people, 1.586 detour, 0.386
-            # cut) sat far below the old 0.65/1.50/0.20 bar, which landed
-            # at 0.665/1.498/0.199 and 407.5 km there. Achieved metrics
-            # overshoot the people target, so this still lands near
-            # 0.643/1.526/0.227 and 393.6 km in Warsaw, a wide margin
-            # over its real network on every test.
-            return 0.62, 1.53, 0.24
-        # Vienna's real (0.680/1.596/0.280) likewise sat far below the
-        # old 0.73/1.42/0.09 bar; this lands near 0.73/1.44/0.12 there.
-        return 0.715, 1.45, 0.12
+        s = share_10km - 0.506
+        people_t = min(0.71, max(0.555, 0.565 + 0.99 * s))
+        detour_t = min(1.57, max(1.48, 1.555 - 0.40 * s))
+        cut_t = min(0.34, max(0.16, 0.32 - 1.02 * s))
+        return people_t, detour_t, cut_t
     # Large cities: the old 0.755/1.36/0.042 bar overshot every practice
     # city's real network (people-near real max 0.734) and bought ~5%
     # track the score does not reward. But the cut bar must stay below
