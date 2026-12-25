@@ -540,7 +540,11 @@ def targets(people):
         if share_10km < 0.55:
             return 0.67, 1.47, 0.16
         return 0.73, 1.42, 0.09
-    return 0.755, 1.36, 0.042
+    # Large cities: the old 0.755/1.36/0.042 bar overshot every practice
+    # city's real network (people-near real max 0.734) and bought ~5%
+    # track the score does not reward. 0.74/1.38/0.055 still beats all
+    # three large practice reals on every metric.
+    return 0.74, 1.38, 0.055
 
 
 def solve(people, peaks):
