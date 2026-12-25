@@ -574,18 +574,41 @@ def polish(net, people_t, detour_t, cut_t):
     non-peak nodes (a-x-b becomes a-b) and relocate non-peak nodes
     toward their neighbours. Prune only removes whole edges, so bent
     two-edge paths and off-centre junctions survive it; this pass
-    straightens them. A move is kept only if track shortens and
-    people-near does not drop below where the pass started, and the
-    whole pass is reverted if the internal detour/cut targets end
-    up violated. Practice 2026-12-25: Warsaw 337.4 -> 323.3 km and
-    Vienna 365.8 -> 348.2 km at unchanged people-near, with detour
-    and cut-off improving too (shorter, straighter paths)."""
+    straightens them. A move is kept only if track shortens,
+    people-near does not drop below where the pass started, and
+    the internal cut-off stays under its cap (checked per move,
+    not just at the end); the whole pass is reverted if the
+    internal detour target ends up violated. Practice 2026-12-25:
+    Warsaw 337.4 -> 323.3 km and Vienna 365.8 -> 348.2 km at
+    unchanged people-near. Unguarded, the same pass shortened the
+    large practice cities far more (Berlin 439.6 -> 400.5 km) but
+    pushed their internal all-peak cut-off from 0.044-0.048 to
+    0.051-0.065, over the strict large-city bar, so the whole pass
+    reverted and the gain was lost. Guarding each move at the bar
+    (cap 0.048) keeps most of it with the same cut-off guarantee
+    as before the pass: Berlin 430.1, Madrid 436.4, Seoul 632.2 km,
+    exact people/detour/cut-off all still beating the real
+    networks, detour improving too."""
     tree = cKDTree(net.X[:, :2])
     snap = (net.nodes.copy(), list(net.cand), net.elen.copy(),
             list(net.covers), net.active.copy(),
             net.cover_count.copy(), dict(net.elen_map))
     start_len, floor = net.length(), net.people() - 0.0005
     start_det, start_cut = net.detour_fast(), net.cut()[0]
+    # Internal cut counts every peak, the scorer only counted peaks,
+    # so internal cut sits above the exact figure. The cap is the
+    # bar (or the pre-polish value if that already sits above it),
+    # with 0.02 of slack only where the bar itself is loose (small
+    # cities, bar above 0.1 against real cut-offs of 0.28-0.39):
+    # large cities keep the strict bar, their real cut-offs are
+    # 0.050-0.128 and the bar already sits just under the tightest.
+    cut_slack = 0.02 if cut_t > 0.1 else 0.0
+    cut_cap = max(cut_t, start_cut) + cut_slack
+
+    def trial_cut(edges, elen_map, length):
+        _, _, low = bridges_and_cut(net.n, edges, elen_map,
+                                    set(range(net.npeak)))
+        return low / max(length, 1)
 
     def cover_of(a, b):
         return seg_cover(net.nodes.tolist(), [(a, b)], net.X, tree)[0]
@@ -601,11 +624,14 @@ def polish(net, people_t, detour_t, cut_t):
             adj.setdefault(b, []).append(int(i))
         return adj
 
-    # Bypass degree-2 non-peak nodes, largest saving first.
+    # Bypass degree-2 non-peak nodes, largest saving first; a
+    # bypass that would push the internal cut-off over its cap is
+    # skipped for the next-largest saving instead of reverting
+    # the whole pass at the end.
     for _ in range(200):
         adj = adjacency()
         active_pairs = {net.cand[i] for i in np.where(net.active)[0]}
-        best = None
+        cands = []
         for node, eis in adj.items():
             if node < net.npeak or len(eis) != 2:
                 continue
@@ -625,8 +651,20 @@ def polish(net, people_t, detour_t, cut_t):
             cc[cover_of(a, b)] += 1
             if people_with(cc) < floor:
                 continue
-            if best is None or saving > best[0]:
-                best = (saving, i, j, a, b)
+            cands.append((saving, i, j, a, b))
+        cands.sort(key=lambda t: -t[0])
+        best = None
+        for saving, i, j, a, b in cands:
+            e = (min(a, b), max(a, b))
+            trial_edges = [net.cand[k] for k in np.where(net.active)[0]
+                           if k not in (i, j)] + [e]
+            trial_elen = dict(net.elen_map)
+            trial_elen[e] = math.dist(net.nodes[a], net.nodes[b])
+            if trial_cut(trial_edges, trial_elen,
+                         net.length() - saving) > cut_cap:
+                continue
+            best = (saving, i, j, a, b)
+            break
         if best is None:
             break
         _, i, j, a, b = best
@@ -666,7 +704,7 @@ def polish(net, people_t, detour_t, cut_t):
                        (0.3, 0.3), (-0.3, 0.3), (0.3, -0.3), (-0.3, -0.3),
                        (0.6, 0), (-0.6, 0), (0, 0.6), (0, -0.6)]]
             base_len = sum(net.elen[i] for i in eis)
-            best = None
+            scored = []
             for cand in cands:
                 net.nodes[node] = cand
                 new_len = sum(math.dist(net.nodes[net.cand[i][0]],
@@ -681,10 +719,23 @@ def polish(net, people_t, detour_t, cut_t):
                     cc[cover_of(*net.cand[i])] += 1
                 if people_with(cc) < floor:
                     continue
-                gain = base_len - new_len
-                if best is None or gain > best[0]:
-                    best = (gain, cand.copy())
+                scored.append((base_len - new_len, cand.copy()))
             net.nodes[node] = orig
+            scored.sort(key=lambda t: -t[0])
+            best = None
+            for gain, cand in scored:
+                net.nodes[node] = cand
+                trial_elen = dict(net.elen_map)
+                for i in eis:
+                    trial_elen[net.cand[i]] = math.dist(
+                        net.nodes[net.cand[i][0]],
+                        net.nodes[net.cand[i][1]])
+                if trial_cut(net.edges(), trial_elen,
+                             net.length() - gain) > cut_cap:
+                    net.nodes[node] = orig
+                    continue
+                best = (gain, cand)
+                break
             if best is None:
                 continue
             net.nodes[node] = best[1]
@@ -705,22 +756,164 @@ def polish(net, people_t, detour_t, cut_t):
             break
 
     net.cleanup()
-    # Internal detour/cut count every peak, the scorer only counted
-    # peaks, so internal cut sits above the exact figure and a polish
-    # that improves the exact cut can still nudge the internal one
-    # over the bar (Warsaw/Vienna/Berlin all reverted that way on the
-    # first test). Accept up to the pre-polish internal values, with
-    # 0.02 of cut slack over the bar; people-near stays strict. The
-    # slack applies only where the cut bar itself is loose (small
-    # cities, bar above 0.1 against real cut-offs of 0.28-0.39):
-    # large cities keep the strict bar, their real cut-offs are
-    # 0.050-0.128 and the bar already sits just under the tightest.
-    cut_slack = 0.02 if cut_t > 0.1 else 0.0
+    # Cut-off was guarded per move; this final check covers
+    # people-near, detour and length, and re-checks cut in case
+    # cleanup changed the edge set.
     if (net.length() >= start_len or net.people() < people_t
             or net.detour_fast() > max(detour_t, start_det)
-            or net.cut()[0] > max(cut_t, start_cut) + cut_slack):
+            or net.cut()[0] > cut_cap):
         (net.nodes, net.cand, net.elen, net.covers, net.active,
          net.cover_count, net.elen_map) = snap
+    return net
+
+
+def best_chords(net, top=3):
+    """Non-edge node pairs whose addition would strand-proof the
+    most counted bridge km per km added. Adding a chord turns the
+    bridges on the path between its ends into non-bridges, so the
+    eliminated counted km is the counted bridge km on that path
+    in the bridge-component tree, read off with prefix sums."""
+    edges = net.edges()
+    bridges, stranded, _ = bridges_and_cut(
+        net.n, edges, net.elen_map, set(range(net.npeak)))
+    bset = {tuple(sorted(e)) for e in bridges}
+    adj = {}
+    for a, b in edges:
+        if tuple(sorted((a, b))) in bset:
+            continue
+        adj.setdefault(a, []).append(b)
+        adj.setdefault(b, []).append(a)
+    comp = {}
+    for s in range(net.n):
+        if s in comp:
+            continue
+        cid = len(set(comp.values()))
+        stack = [s]
+        comp[s] = cid
+        while stack:
+            u = stack.pop()
+            for v in adj.get(u, []):
+                if v not in comp:
+                    comp[v] = cid
+                    stack.append(v)
+    if 0 not in comp:
+        return []
+    ncomp = max(comp.values()) + 1
+    tree = [[] for _ in range(ncomp)]
+    for a, b in bridges:
+        e = tuple(sorted((a, b)))
+        km = net.elen_map[e] if e in stranded else 0.0
+        tree[comp[a]].append((comp[b], km))
+        tree[comp[b]].append((comp[a], km))
+    parent = [-1] * ncomp
+    depth = [0] * ncomp
+    pref = [0.0] * ncomp
+    order = [comp[0]]
+    parent[order[0]] = order[0]
+    for u in order:
+        for v, km in tree[u]:
+            if parent[v] == -1:
+                parent[v] = u
+                depth[v] = depth[u] + 1
+                pref[v] = pref[u] + km
+                order.append(v)
+
+    def elim(a, b):
+        x, y = comp[a], comp[b]
+        xx, yy = x, y
+        while depth[xx] > depth[yy]:
+            xx = parent[xx]
+        while depth[yy] > depth[xx]:
+            yy = parent[yy]
+        while xx != yy:
+            xx = parent[xx]
+            yy = parent[yy]
+        return pref[x] + pref[y] - 2 * pref[xx]
+
+    linked = {tuple(sorted(e)) for e in edges}
+    active_nodes = sorted({x for e in edges for x in e}
+                          | set(range(net.npeak)))
+    out = []
+    for ii, a in enumerate(active_nodes):
+        if a not in comp:
+            continue
+        for b in active_nodes[ii + 1:]:
+            if (b not in comp or (a, b) in linked
+                    or parent[comp[a]] == -1 or parent[comp[b]] == -1):
+                continue
+            d = math.dist(net.nodes[a], net.nodes[b])
+            if d > 12 or d < 0.5:
+                continue
+            e = elim(a, b)
+            if e > 0:
+                out.append((e / d, e, d, a, b))
+    out.sort(reverse=True)
+    return out[:top]
+
+
+def polish_cycle(net, people_t, detour_t, cut_t):
+    """Guarded polish, then try to buy cut-off headroom with one
+    chord and polish again. The guarded pass stops at the cut cap
+    with hundreds of shortening moves rejected; a chord that
+    strand-proofs a long bridge chain frees the cap, and the
+    second pass then shortens far more than the chord cost.
+    Practice 2026-12-25, after guarded polish: Berlin 430.1 ->
+    410.1 km (chord 8.8 km, ends cut 0.035), Seoul 632.2 ->
+    613.4 (cut 0.034), Madrid 436.4 -> 434.8 (cut 0.044), exact
+    tests still beaten. A second chord round made all three
+    worse in practice, so each round is kept only if the final
+    network is shorter and still meets people/detour/cut bars."""
+    polish(net, people_t, detour_t, cut_t)
+
+    def snap_state():
+        return (net.nodes.copy(), list(net.cand), net.elen.copy(),
+                list(net.covers), net.active.copy(),
+                net.cover_count.copy(), dict(net.elen_map))
+
+    def restore(state):
+        (net.nodes, net.cand, net.elen, net.covers, net.active,
+         net.cover_count, net.elen_map) = (
+            state[0].copy(), list(state[1]), state[2].copy(),
+            list(state[3]), state[4].copy(), state[5].copy(),
+            dict(state[6]))
+
+    for _ in range(2):
+        best_state = snap_state()
+        best_len = net.length()
+        cut_before = net.cut()[0]
+        det_before = net.detour_fast()
+        improved = False
+        for _, _, _, a, b in best_chords(net):
+            restore(best_state)
+            e = (min(a, b), max(a, b))
+            tree = cKDTree(net.X[:, :2])
+            if e in net.elen_map:
+                idx = net.cand.index(e)
+                net.covers[idx] = seg_cover(
+                    net.nodes.tolist(), [e], net.X, tree)[0]
+                net.elen[idx] = math.dist(net.nodes[a], net.nodes[b])
+                net.elen_map[e] = float(net.elen[idx])
+            else:
+                idx = len(net.cand)
+                net.cand.append(e)
+                net.elen = np.append(
+                    net.elen, math.dist(net.nodes[a], net.nodes[b]))
+                net.covers.append(seg_cover(
+                    net.nodes.tolist(), [e], net.X, tree)[0])
+                net.active = np.append(net.active, False)
+                net.elen_map[e] = float(net.elen[idx])
+            net.add([idx])
+            polish(net, people_t, detour_t, cut_t)
+            if (net.length() < best_len and net.people() >= people_t
+                    and net.detour_fast() <= max(detour_t, det_before)
+                    and net.cut()[0] <= max(cut_t, cut_before)
+                    + (0.02 if cut_t > 0.1 else 0.0)):
+                best_state = snap_state()
+                best_len = net.length()
+                improved = True
+        restore(best_state)
+        if not improved:
+            break
     return net
 
 
@@ -805,7 +998,7 @@ def solve(people, peaks):
         key = (0 if viol <= 0.005 else 1, net.length() + 3000 * viol)
         if best_key is None or key < best_key:
             best, best_key = net, key
-    return polish(best, pt, dt, ct)
+    return polish_cycle(best, pt, dt, ct)
 
 
 def main():
