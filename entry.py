@@ -612,6 +612,25 @@ def solve(people, peaks):
         key = (0 if viol <= 0.005 else 1, net.length() + 3000 * viol)
         if best_key is None or key < best_key:
             best, best_key = net, key
+    # The same five layouts with bridge-km weighted double in chord
+    # augmentation: chords that strand-proof the network are picked
+    # earlier, before detour chords spend the budget. Vienna drops
+    # 408.5 to 398.9 km and Warsaw 375.1 to 374.0 km at the same
+    # targets; Berlin/Madrid/Seoul do not improve, so best-of keeps
+    # their old networks. wcut 3-4 made Warsaw worse again (376.8).
+    for K, seed, knn, maxlen in [(480, 9, 10, 9.0), (480, 10, 10, 9.0),
+                                 (200, 7, 10, 12.0), (200, 7, 16, 12.0),
+                                 (200, 7, 10, 15.0)]:
+        net = Net(people, peaks, K=K, seed=seed, knn=knn, maxlen=maxlen)
+        greedy_coverage(net, pt)
+        augment(net, dt, ct, pt, wcut=2.0)
+        prune(net, pt, dt, ct)
+        net.cleanup()
+        p, d, c = net.people(), net.detour_fast(), net.cut()[0]
+        viol = max(pt - p, 0) * 4 + max(d - dt, 0) + max(c - ct, 0) * 2
+        key = (0 if viol <= 0.005 else 1, net.length() + 3000 * viol)
+        if best_key is None or key < best_key:
+            best, best_key = net, key
     return best
 
 
