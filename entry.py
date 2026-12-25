@@ -548,9 +548,12 @@ def targets(people):
         return 0.715, 1.45, 0.12
     # Large cities: the old 0.755/1.36/0.042 bar overshot every practice
     # city's real network (people-near real max 0.734) and bought ~5%
-    # track the score does not reward. 0.74/1.38/0.055 still beats all
-    # three large practice reals on every metric.
-    return 0.74, 1.38, 0.055
+    # track the score does not reward. But the cut bar must stay below
+    # the tightest large real (Seoul 0.0499, Berlin 0.058): at 0.055 the
+    # shortest Seoul network meeting the bar had cut 0.0528 and failed
+    # Seoul's real test, which scores 150. 0.048 keeps a margin under
+    # both while people/detour stay at 0.74/1.38.
+    return 0.74, 1.38, 0.048
 
 
 def solve(people, peaks):
@@ -558,7 +561,8 @@ def solve(people, peaks):
     best, best_key = None, None
     for K, seed in [(120, 1), (160, 1), (220, 1), (280, 1),
                     (120, 2), (160, 2), (220, 2), (280, 2),
-                    (90, 3), (90, 4), (120, 3), (160, 3)]:
+                    (90, 3), (90, 4), (120, 3), (160, 3),
+                    (220, 5), (260, 5), (260, 7)]:
         net = Net(people, peaks, K=K, seed=seed)
         greedy_coverage(net, pt)
         augment(net, dt, ct, pt)
