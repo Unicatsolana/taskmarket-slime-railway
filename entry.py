@@ -590,6 +590,25 @@ def solve(people, peaks):
         key = (0 if viol <= 0.005 else 1, net.length() + 3000 * viol)
         if best_key is None or key < best_key:
             best, best_key = net, key
+    # Four extra candidates at the same internal targets, so they can
+    # only shorten a network that already meets the bar: two K480
+    # layouts (Berlin 442.1->439.6 km, Seoul 659.4->658.4 km in
+    # practice) and two longer-edge candidate sets at K200 seed 7
+    # (maxlen 12 km, and knn 16 with maxlen 12 km; Warsaw
+    # 384.1->379.4 km, Vienna 412.4->408.5 km). K400 layouts and
+    # K480 seeds 8 were tested and improved no practice city.
+    for K, seed, knn, maxlen in [(480, 9, 10, 9.0), (480, 10, 10, 9.0),
+                                 (200, 7, 10, 12.0), (200, 7, 16, 12.0)]:
+        net = Net(people, peaks, K=K, seed=seed, knn=knn, maxlen=maxlen)
+        greedy_coverage(net, pt)
+        augment(net, dt, ct, pt)
+        prune(net, pt, dt, ct)
+        net.cleanup()
+        p, d, c = net.people(), net.detour_fast(), net.cut()[0]
+        viol = max(pt - p, 0) * 4 + max(d - dt, 0) + max(c - ct, 0) * 2
+        key = (0 if viol <= 0.005 else 1, net.length() + 3000 * viol)
+        if best_key is None or key < best_key:
+            best, best_key = net, key
     return best
 
 
