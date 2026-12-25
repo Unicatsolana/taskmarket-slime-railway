@@ -37,8 +37,9 @@ def kmeans_centers(X, K, seed=1, iters=60):
     return C
 
 
-def seg_cover(nodes, edges, X):
-    tree = cKDTree(X[:, :2])
+def seg_cover(nodes, edges, X, tree=None):
+    if tree is None:
+        tree = cKDTree(X[:, :2])
     covers = []
     for a, b in edges:
         p, q = np.array(nodes[a]), np.array(nodes[b])
@@ -546,9 +547,17 @@ def targets(people):
         d = np.hypot(X[:, 0] - cen[0], X[:, 1] - cen[1])
         share_10km = X[d < 10, 2].sum() / total_pop
         s = share_10km - 0.506
-        people_t = min(0.71, max(0.555, 0.565 + 0.99 * s))
-        detour_t = min(1.57, max(1.48, 1.555 - 0.40 * s))
-        cut_t = min(0.34, max(0.16, 0.32 - 1.02 * s))
+        # Second slide, tested 2026-12-25: the people bar drops 0.02
+        # at a 0.51 share but only 0.005 at 0.64 (slope 1.10), because
+        # a uniform -0.02 left Vienna's landed people margin at 0.007
+        # over its real network. Detour/cut bars rise 0.02/0.03 at
+        # every share; their landed margins stay wide. Practice:
+        # Warsaw 350.4 -> 337.4 km (exact people 0.549 vs real 0.509,
+        # detour 1.445 vs 1.586, cut 0.271 vs 0.386), Vienna 375.7 ->
+        # 365.8 km (0.713 vs 0.680, 1.406 vs 1.596, 0.145 vs 0.280).
+        people_t = min(0.71, max(0.535, 0.545 + 1.10 * s))
+        detour_t = min(1.59, max(1.50, 1.575 - 0.40 * s))
+        cut_t = min(0.37, max(0.19, 0.35 - 1.02 * s))
         return people_t, detour_t, cut_t
     # Large cities: the old 0.755/1.36/0.042 bar overshot every practice
     # city's real network (people-near real max 0.734) and bought ~5%
@@ -558,6 +567,161 @@ def targets(people):
     # Seoul's real test, which scores 150. 0.048 keeps a margin under
     # both while people/detour stay at 0.74/1.38.
     return 0.74, 1.38, 0.048
+
+
+def polish(net, people_t, detour_t, cut_t):
+    """Final structural pass on the winning network: bypass degree-2
+    non-peak nodes (a-x-b becomes a-b) and relocate non-peak nodes
+    toward their neighbours. Prune only removes whole edges, so bent
+    two-edge paths and off-centre junctions survive it; this pass
+    straightens them. A move is kept only if track shortens and
+    people-near does not drop below where the pass started, and the
+    whole pass is reverted if the internal detour/cut targets end
+    up violated. Practice 2026-12-25: Warsaw 337.4 -> 323.3 km and
+    Vienna 365.8 -> 348.2 km at unchanged people-near, with detour
+    and cut-off improving too (shorter, straighter paths)."""
+    tree = cKDTree(net.X[:, :2])
+    snap = (net.nodes.copy(), list(net.cand), net.elen.copy(),
+            list(net.covers), net.active.copy(),
+            net.cover_count.copy(), dict(net.elen_map))
+    start_len, floor = net.length(), net.people() - 0.0005
+    start_det, start_cut = net.detour_fast(), net.cut()[0]
+
+    def cover_of(a, b):
+        return seg_cover(net.nodes.tolist(), [(a, b)], net.X, tree)[0]
+
+    def people_with(cc):
+        return float(net.w[cc > 0].sum() / net.tot)
+
+    def adjacency():
+        adj = {}
+        for i in np.where(net.active)[0]:
+            a, b = net.cand[i]
+            adj.setdefault(a, []).append(int(i))
+            adj.setdefault(b, []).append(int(i))
+        return adj
+
+    # Bypass degree-2 non-peak nodes, largest saving first.
+    for _ in range(200):
+        adj = adjacency()
+        active_pairs = {net.cand[i] for i in np.where(net.active)[0]}
+        best = None
+        for node, eis in adj.items():
+            if node < net.npeak or len(eis) != 2:
+                continue
+            i, j = eis
+            a = net.cand[i][0] if net.cand[i][1] == node else net.cand[i][1]
+            b = net.cand[j][0] if net.cand[j][1] == node else net.cand[j][1]
+            if a == b or (min(a, b), max(a, b)) in active_pairs:
+                continue
+            saving = (math.dist(net.nodes[a], net.nodes[node])
+                      + math.dist(net.nodes[node], net.nodes[b])
+                      - math.dist(net.nodes[a], net.nodes[b]))
+            if saving < 0.05:
+                continue
+            cc = net.cover_count.copy()
+            cc[net.covers[i]] -= 1
+            cc[net.covers[j]] -= 1
+            cc[cover_of(a, b)] += 1
+            if people_with(cc) < floor:
+                continue
+            if best is None or saving > best[0]:
+                best = (saving, i, j, a, b)
+        if best is None:
+            break
+        _, i, j, a, b = best
+        net.remove([i, j])
+        e = (min(a, b), max(a, b))
+        if e in net.elen_map:
+            idx = net.cand.index(e)
+            net.covers[idx] = cover_of(a, b)
+            net.elen[idx] = math.dist(net.nodes[a], net.nodes[b])
+            net.elen_map[e] = float(net.elen[idx])
+        else:
+            idx = len(net.cand)
+            net.cand.append(e)
+            net.elen = np.append(net.elen,
+                                 math.dist(net.nodes[a], net.nodes[b]))
+            net.covers.append(cover_of(a, b))
+            net.active = np.append(net.active, False)
+            net.elen_map[e] = float(net.elen[idx])
+        net.add([idx])
+
+    # Relocate non-peak nodes: toward the neighbour centroid, or a
+    # small offset in eight directions, whichever shortens most.
+    for _ in range(3):
+        moved = 0
+        adj = adjacency()
+        for node, eis in list(adj.items()):
+            if node < net.npeak:
+                continue
+            nbrs = [net.cand[i][1] if net.cand[i][0] == node
+                    else net.cand[i][0] for i in eis]
+            orig = net.nodes[node].copy()
+            cen = np.mean([net.nodes[n] for n in nbrs], axis=0)
+            cands = [orig + f * (cen - orig)
+                     for f in (0.25, 0.5, 0.75, 1.0)]
+            cands += [orig + np.array(d) for d in
+                      [(0.3, 0), (-0.3, 0), (0, 0.3), (0, -0.3),
+                       (0.3, 0.3), (-0.3, 0.3), (0.3, -0.3), (-0.3, -0.3),
+                       (0.6, 0), (-0.6, 0), (0, 0.6), (0, -0.6)]]
+            base_len = sum(net.elen[i] for i in eis)
+            best = None
+            for cand in cands:
+                net.nodes[node] = cand
+                new_len = sum(math.dist(net.nodes[net.cand[i][0]],
+                                        net.nodes[net.cand[i][1]])
+                              for i in eis)
+                if new_len >= base_len - 0.03:
+                    continue
+                cc = net.cover_count.copy()
+                for i in eis:
+                    cc[net.covers[i]] -= 1
+                for i in eis:
+                    cc[cover_of(*net.cand[i])] += 1
+                if people_with(cc) < floor:
+                    continue
+                gain = base_len - new_len
+                if best is None or gain > best[0]:
+                    best = (gain, cand.copy())
+            net.nodes[node] = orig
+            if best is None:
+                continue
+            net.nodes[node] = best[1]
+            # Refresh length/coverage of every candidate edge touching
+            # the moved node so later checks stay honest.
+            for i, (a, b) in enumerate(net.cand):
+                if a != node and b != node:
+                    continue
+                if net.active[i]:
+                    net.cover_count[net.covers[i]] -= 1
+                net.covers[i] = cover_of(a, b)
+                net.elen[i] = math.dist(net.nodes[a], net.nodes[b])
+                net.elen_map[(a, b)] = float(net.elen[i])
+                if net.active[i]:
+                    net.cover_count[net.covers[i]] += 1
+            moved += 1
+        if not moved:
+            break
+
+    net.cleanup()
+    # Internal detour/cut count every peak, the scorer only counted
+    # peaks, so internal cut sits above the exact figure and a polish
+    # that improves the exact cut can still nudge the internal one
+    # over the bar (Warsaw/Vienna/Berlin all reverted that way on the
+    # first test). Accept up to the pre-polish internal values, with
+    # 0.02 of cut slack over the bar; people-near stays strict. The
+    # slack applies only where the cut bar itself is loose (small
+    # cities, bar above 0.1 against real cut-offs of 0.28-0.39):
+    # large cities keep the strict bar, their real cut-offs are
+    # 0.050-0.128 and the bar already sits just under the tightest.
+    cut_slack = 0.02 if cut_t > 0.1 else 0.0
+    if (net.length() >= start_len or net.people() < people_t
+            or net.detour_fast() > max(detour_t, start_det)
+            or net.cut()[0] > max(cut_t, start_cut) + cut_slack):
+        (net.nodes, net.cand, net.elen, net.covers, net.active,
+         net.cover_count, net.elen_map) = snap
+    return net
 
 
 def solve(people, peaks):
@@ -641,7 +805,7 @@ def solve(people, peaks):
         key = (0 if viol <= 0.005 else 1, net.length() + 3000 * viol)
         if best_key is None or key < best_key:
             best, best_key = net, key
-    return best
+    return polish(best, pt, dt, ct)
 
 
 def main():
