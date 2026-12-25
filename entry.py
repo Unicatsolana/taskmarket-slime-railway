@@ -572,7 +572,10 @@ def solve(people, peaks):
                     # a few minutes a city, inside the 10-minute cap.
                     (90, 5), (90, 6), (90, 7), (120, 5), (120, 6),
                     (120, 7), (160, 5), (160, 6), (160, 7),
-                    (200, 5), (200, 6), (200, 7)]:
+                    (200, 5), (200, 6), (200, 7),
+                    (90, 8), (90, 9), (90, 10), (120, 8), (120, 9),
+                    (120, 10), (160, 8), (160, 9), (160, 10),
+                    (200, 8), (200, 9), (200, 10)]:
         net = Net(people, peaks, K=K, seed=seed)
         greedy_coverage(net, pt)
         augment(net, dt, ct, pt)
