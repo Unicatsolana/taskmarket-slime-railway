@@ -618,9 +618,17 @@ def solve(people, peaks):
     # 408.5 to 398.9 km and Warsaw 375.1 to 374.0 km at the same
     # targets; Berlin/Madrid/Seoul do not improve, so best-of keeps
     # their old networks. wcut 3-4 made Warsaw worse again (376.8).
+    # Three more K200 layouts at wcut 2 (seeds 8-9, knn 16 or 10,
+    # maxlen 12 km): Madrid drops 466.9 to 455.8 km (seed 8 knn 16,
+    # exact people 0.742, detour 1.367, cut 0.044 against real
+    # 0.734/1.454/0.128) and Vienna 398.9 to 396.4 km (seed 9 knn 16,
+    # 0.731/1.444/0.115 against 0.680/1.596/0.280). Fourteen other
+    # wcut-2 layouts and wcut 1.5/2.5 on the five above improved no
+    # practice city, so they stay out to protect the runtime cap.
     for K, seed, knn, maxlen in [(480, 9, 10, 9.0), (480, 10, 10, 9.0),
                                  (200, 7, 10, 12.0), (200, 7, 16, 12.0),
-                                 (200, 7, 10, 15.0)]:
+                                 (200, 7, 10, 15.0), (200, 8, 16, 12.0),
+                                 (200, 9, 16, 12.0), (200, 8, 10, 12.0)]:
         net = Net(people, peaks, K=K, seed=seed, knn=knn, maxlen=maxlen)
         greedy_coverage(net, pt)
         augment(net, dt, ct, pt, wcut=2.0)
