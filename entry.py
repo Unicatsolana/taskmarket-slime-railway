@@ -1159,7 +1159,7 @@ def cov_relocate(net, people_t, detour_t, cut_t):
                     # identical 298.59 km, Vienna
                     # 322.93 -> 322.89, margins unchanged,
                     # all beaten. pc1 quintuple lost Vienna.
-                    if 'pc4' in locals() and 'pc3' in locals() and 'pc' in locals():
+                    if 'pc4' in locals() and 'pc3' in locals() and 'pc' in locals() and uniq.any():
                         cands += [(pc4+pc3+pc+uc+cen)/5,
                                   0.3*pc+0.2*pc3+0.2*uc+0.15*pc4+0.15*cen]
                     if 'pc3' in locals() and 'pc1' in locals() and uniq.any():
